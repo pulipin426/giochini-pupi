@@ -154,18 +154,30 @@ async function isMatchdayLocked(matchday) {
   return Date.now() >= cutoff;
 }
 
-async function fixtureWithResult(match) {
-  const results = await supabaseRequest(
-    `results?match_id=eq.${encodeURIComponent(match.id)}&select=official_result,updated_at&limit=1`,
+async function getFixturesWithResults() {
+  const [results, cutoffRows] = await Promise.all([
+    supabaseRequest("results?select=match_id,official_result,updated_at"),
+    supabaseRequest("cutoffs?select=matchday,cutoff_at"),
+  ]);
+
+  const resultMap = new Map((results || []).map((row) => [row.match_id, row.official_result]));
+  const cutoffMap = new Map(
+    (cutoffRows || []).map((row) => {
+      const time = new Date(row.cutoff_at).getTime();
+      return [String(row.matchday), Number.isFinite(time) ? time : null];
+    }),
   );
-  const result = results?.[0];
-  const cutoff = await getManualCutoff(match);
-  return {
-    ...match,
-    cutoffAt: cutoff ? new Date(cutoff).toISOString() : null,
-    officialResult: result?.official_result || null,
-    locked: cutoff ? Date.now() >= cutoff : false,
-  };
+  const now = Date.now();
+
+  return activeFixtures().map((match) => {
+    const cutoff = cutoffMap.get(String(match.matchday)) || null;
+    return {
+      ...match,
+      cutoffAt: cutoff ? new Date(cutoff).toISOString() : null,
+      officialResult: resultMap.get(match.id) || null,
+      locked: cutoff ? now >= cutoff : false,
+    };
+  });
 }
 
 async function getLeaderboard() {
@@ -306,7 +318,7 @@ async function handleApi(req, res, pathname) {
     }
 
     if (req.method === "GET" && pathname === "/api/fixtures") {
-      const fixtures = await Promise.all(activeFixtures().map(fixtureWithResult));
+      const fixtures = await getFixturesWithResults();
       return send(res, 200, { fixtures, source: "static" });
     }
 
@@ -422,7 +434,7 @@ async function handleApi(req, res, pathname) {
       const [cutoffRows, users, fixtures, historyRows] = await Promise.all([
         supabaseRequest("cutoffs?select=matchday,cutoff_at"),
         supabaseRequest("users?select=id,name&order=name.asc"),
-        Promise.all(activeFixtures().map(fixtureWithResult)),
+        getFixturesWithResults(),
         supabaseRequest("prediction_history?select=id,user_id,match_id,pick,created_at&order=created_at.desc"),
       ]);
 
