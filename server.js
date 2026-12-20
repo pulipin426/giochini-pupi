@@ -50,6 +50,19 @@ async function supabaseRequest(path, options = {}) {
   return data;
 }
 
+async function supabaseRequestAll(path) {
+  const pageSize = 1000;
+  const rows = [];
+  const separator = path.includes("?") ? "&" : "?";
+
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await supabaseRequest(`${path}${separator}limit=${pageSize}&offset=${offset}`);
+    if (!Array.isArray(page)) return page;
+    rows.push(...page);
+    if (page.length < pageSize) return rows;
+  }
+}
+
 function hashPin(pin, salt = randomBytes(16).toString("hex")) {
   const hash = createHash("sha256").update(`${salt}:${pin}`).digest("hex");
   return `${salt}:${hash}`;
@@ -183,7 +196,7 @@ async function getFixturesWithResults() {
 async function getLeaderboard() {
   const [users, predictions, results] = await Promise.all([
     supabaseRequest("users?select=id,name&order=name.asc"),
-    supabaseRequest("predictions?select=user_id,match_id,pick,updated_at"),
+    supabaseRequestAll("predictions?select=user_id,match_id,pick,updated_at&order=user_id.asc,match_id.asc"),
     supabaseRequest("results?select=match_id,official_result"),
   ]);
 
@@ -435,7 +448,7 @@ async function handleApi(req, res, pathname) {
         supabaseRequest("cutoffs?select=matchday,cutoff_at"),
         supabaseRequest("users?select=id,name&order=name.asc"),
         getFixturesWithResults(),
-        supabaseRequest("prediction_history?select=id,user_id,match_id,pick,created_at&order=created_at.desc"),
+        supabaseRequestAll("prediction_history?select=id,user_id,match_id,pick,created_at&order=created_at.desc,id.desc"),
       ]);
 
       const userMap = new Map((users || []).map((u) => [u.id, u.name]));
